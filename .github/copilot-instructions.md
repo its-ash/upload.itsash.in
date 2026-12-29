@@ -16,8 +16,7 @@ Silent nightly photo backup + on-device hidden/deleted media scanner, paired wit
   - Read-only walk of shared storage (plus optional `MANAGE_EXTERNAL_STORAGE`, requested from the scan page) that finds images and videos the gallery does not show: dot-folders, `.nomedia` subtrees, other apps' `Android/data` / `Android/obb` media (WhatsApp `.Statuses`, Telegram, vaults), trash folders (`LOST.DIR`, `.trash*`, recycle bins), `.trashed-*` / `.pending-*` names, files whose bytes disagree with their extension (or that have none), and media missing from the MediaStore index.
   - The real type always comes from magic-number / box-brand signature matching (`ftyp` brands, RIFF, EBML, JPEG SOI), never from the file name. Scan results are a flat JSON over the `com.itsash.secure/control` channel; `MediaScanResultParser` decodes it.
   - Recovery copies the picked files into the gallery (`Pictures/Secure Recovered`, videos `Movies/Secure Recovered`) via `MediaStore.insert`, renamed `Secure_<orig>.<signature ext>`; it never deletes or moves the originals, and the scan itself writes nothing.
-- **Dedicated Rust Server (`server/`)**:
-  - Rust Edition 2024 (`axum`, `tokio`, `rusqlite` bundled WAL, `sha2`, `subtle`, `image`, `zip`).
+- **Rust Server (`secure/server`)**: Rust Edition 2024 (`axum`, `tokio`, `rusqlite` bundled WAL, `sha2`, `subtle`, `image`, `zip`).
   - Content-addressed `blobs` table (`data/blobs/ab/cd/<sha256>.<ext>`, `data/thumbs/...`) + per-mobile `device_photos` mapping with tombstones (`deleted_at`) so admin deletions free disk space when unreferenced without causing phones to re-upload deleted photos the next night.
   - Serves the embedded Google Material 3 Web Admin Console at `/` (`server/web/`) with constant-time token login (`HttpOnly; SameSite=Strict` session cookie).
 
