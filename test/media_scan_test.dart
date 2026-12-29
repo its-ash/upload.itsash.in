@@ -57,7 +57,6 @@ class FakeSecurePlatform implements SecurePlatform {
     batteryUnrestricted: true,
     configured: true,
     serverUrl: 'https://x',
-    hasToken: true,
     deviceId: 'd1',
     deviceName: 'Phone',
     deviceModel: 'Pixel',
@@ -81,12 +80,7 @@ class FakeSecurePlatform implements SecurePlatform {
   Future<void> requestBatteryExemption() async {}
 
   @override
-  Future<String?> configureServer({
-    required String serverUrl,
-    required String token,
-    required String deviceName,
-  }) async =>
-      null;
+  Future<String?> configureServer({required String deviceName}) async => null;
 
   @override
   Future<void> updateSchedule({required int nightHour, required bool wifiOnly}) async {}

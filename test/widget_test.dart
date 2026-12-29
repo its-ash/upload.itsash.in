@@ -9,9 +9,8 @@ class FakeSecurePlatform implements SecurePlatform {
     batteryUnrestricted: false,
     configured: false,
     serverUrl: '',
-    hasToken: false,
     deviceId: 'phone-test-1',
-    deviceName: 'Pixel 8',
+    deviceName: '',
     deviceModel: 'Pixel 8',
     wifiOnly: false,
     nightHour: 2,
@@ -28,75 +27,48 @@ class FakeSecurePlatform implements SecurePlatform {
 
   @override
   Future<bool> requestPhotosPermission() async {
-    state = SecureStateSnapshot(
-      photosGranted: true,
-      batteryUnrestricted: state.batteryUnrestricted,
-      configured: state.configured,
-      serverUrl: state.serverUrl,
-      hasToken: state.hasToken,
-      deviceId: state.deviceId,
-      deviceName: state.deviceName,
-      deviceModel: state.deviceModel,
-      wifiOnly: state.wifiOnly,
-      nightHour: state.nightHour,
-      syncing: state.syncing,
-      totalPhotos: state.totalPhotos,
-      syncedPhotos: state.syncedPhotos,
-      lastSyncAt: state.lastSyncAt,
-      lastUploadedCount: state.lastUploadedCount,
-      lastError: state.lastError,
-    );
+    state = _copy(photosGranted: true);
     return true;
   }
 
   @override
   Future<void> requestBatteryExemption() async {
-    state = SecureStateSnapshot(
-      photosGranted: state.photosGranted,
-      batteryUnrestricted: true,
-      configured: state.configured,
-      serverUrl: state.serverUrl,
-      hasToken: state.hasToken,
-      deviceId: state.deviceId,
-      deviceName: state.deviceName,
-      deviceModel: state.deviceModel,
-      wifiOnly: state.wifiOnly,
-      nightHour: state.nightHour,
-      syncing: state.syncing,
-      totalPhotos: state.totalPhotos,
-      syncedPhotos: state.syncedPhotos,
-      lastSyncAt: state.lastSyncAt,
-      lastUploadedCount: state.lastUploadedCount,
-      lastError: state.lastError,
-    );
+    state = _copy(batteryUnrestricted: true);
   }
 
   @override
-  Future<String?> configureServer({
-    required String serverUrl,
-    required String token,
-    required String deviceName,
-  }) async {
-    state = SecureStateSnapshot(
-      photosGranted: state.photosGranted,
-      batteryUnrestricted: state.batteryUnrestricted,
-      configured: true,
-      serverUrl: serverUrl,
-      hasToken: true,
-      deviceId: state.deviceId,
-      deviceName: deviceName,
-      deviceModel: state.deviceModel,
-      wifiOnly: state.wifiOnly,
-      nightHour: state.nightHour,
-      syncing: false,
-      totalPhotos: 42,
-      syncedPhotos: 42,
-      lastSyncAt: 1766970000000,
-      lastUploadedCount: 42,
-      lastError: null,
-    );
+  Future<String?> configureServer({required String deviceName}) async {
+    if (deviceName.trim().isEmpty) return 'Give this mobile a name.';
+    state = _copy(configured: true, deviceName: deviceName, syncedPhotos: 42, lastSyncAt: 1766970000000);
     return null;
   }
+
+  SecureStateSnapshot _copy({
+    bool? photosGranted,
+    bool? batteryUnrestricted,
+    bool? configured,
+    String? deviceName,
+    int? syncedPhotos,
+    int? lastSyncAt,
+    String? lastError,
+  }) =>
+      SecureStateSnapshot(
+        photosGranted: photosGranted ?? state.photosGranted,
+        batteryUnrestricted: batteryUnrestricted ?? state.batteryUnrestricted,
+        configured: configured ?? state.configured,
+        serverUrl: 'https://upload.itsash.in',
+        deviceId: state.deviceId,
+        deviceName: deviceName ?? state.deviceName,
+        deviceModel: state.deviceModel,
+        wifiOnly: state.wifiOnly,
+        nightHour: 2,
+        syncing: state.syncing,
+        totalPhotos: state.totalPhotos,
+        syncedPhotos: syncedPhotos ?? state.syncedPhotos,
+        lastSyncAt: lastSyncAt ?? state.lastSyncAt,
+        lastUploadedCount: state.lastUploadedCount,
+        lastError: lastError ?? state.lastError,
+      );
 
   @override
   Future<void> updateSchedule({
@@ -121,32 +93,32 @@ class FakeSecurePlatform implements SecurePlatform {
 }
 
 void main() {
-  testWidgets('Permission checklist progresses to active backup state', (tester) async {
+  // The secured home runs an infinite shield animation, so pumps are timed
+  // instead of pumpAndSettle (which never settles there).
+  testWidgets('Name + permissions flow reaches the secured home', (tester) async {
     final fake = FakeSecurePlatform();
     final store = SecureStore(platform: fake);
     await store.refresh();
 
     await tester.pumpWidget(SecureApp(store: store));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Grant permissions to activate'), findsOneWidget);
-    expect(find.text('All device photos'), findsOneWidget);
+    expect(find.text('Almost there'), findsOneWidget);
+    expect(find.text('All device photos & videos'), findsOneWidget);
     expect(find.text('Unrestricted background service'), findsOneWidget);
 
     await store.grantPhotos();
     await store.grantBattery();
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Connect backup server'), findsOneWidget);
+    expect(find.text('Name this mobile'), findsOneWidget);
 
-    await store.saveServer(
-      serverUrl: 'https://secure-api.itsash.in',
-      token: 'secret-token-1234',
-      deviceName: 'Ash Pixel',
-    );
-    await tester.pumpAndSettle();
+    await store.saveServer(deviceName: 'Ash Pixel');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Nightly photo backup is active'), findsOneWidget);
-    expect(find.text('42 of 42 photos'), findsOneWidget);
+    expect(find.text('Your device is secured'), findsOneWidget);
+    expect(find.textContaining('42 of 42 photos · last run '), findsOneWidget);
+    expect(find.textContaining('· tap to back up now'), findsOneWidget);
   });
 }

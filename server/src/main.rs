@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use secure_server::create_app;
+use secure_server::auth::AuthConfig;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -40,11 +41,16 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("failed to bind {bind_addr}"))?;
 
+    // The phone token is the app's public upload-only constant, mirrored in
+    // BackupEngine.kt; the operator's SECURE_TOKEN stays private.
+    let phone_token = AuthConfig::new(&token).upload_token();
+
     tracing::info!(
         "Secure server listening on http://{} (data_dir: {})",
         listener.local_addr()?,
         data_dir.display()
     );
+    tracing::info!("Phone upload token: {phone_token}");
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

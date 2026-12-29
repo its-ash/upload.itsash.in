@@ -2,15 +2,7 @@ package com.itsash.secure
 
 import android.content.Context
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import java.security.KeyStore
 import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 class SecurePrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("secure_prefs", Context.MODE_PRIVATE)
@@ -69,56 +61,32 @@ class SecurePrefs(context: Context) {
         get() = prefs.getInt("cached_total_photos", 0)
         set(value) = prefs.edit().putInt("cached_total_photos", value).apply()
 
-    val hasToken: Boolean
-        get() = !getToken().isNullOrBlank()
-
+    /** True once the user saved a device name; the only setup step. */
     val isConfigured: Boolean
-        get() = serverUrl.isNotBlank() && hasToken
+        get() = deviceName.isNotBlank()
+
+    /**
+     * The upload-only token baked into the app (BackupEngine.phoneToken).
+     * The old encrypted token material (token_ct / token_iv) is ignored and
+     * wiped, so pre-v1.0.3 installs keep working without any prompt.
+     */
+    fun clearLegacyToken() {
+        prefs.edit().remove("token_ct").remove("token_iv").apply()
+    }
+
+    fun saveDeviceName(rawName: String) {
+        val clean = rawName.trim()
+        if (clean.isNotEmpty()) deviceName = clean
+        clearLegacyToken()
+    }
 
     fun saveToken(rawToken: String) {
-        val clean = rawToken.trim()
-        if (clean.isEmpty()) return
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val ct = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
-        prefs.edit()
-            .putString("token_ct", Base64.encodeToString(ct, Base64.NO_WRAP))
-            .putString("token_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .apply()
-    }
-
-    fun getToken(): String? {
-        val ctB64 = prefs.getString("token_ct", null) ?: return null
-        val ivB64 = prefs.getString("token_iv", null) ?: return null
-        return runCatching {
-            val ct = Base64.decode(ctB64, Base64.NO_WRAP)
-            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ct), Charsets.UTF_8)
-        }.getOrNull()
-    }
-
-    private fun getOrCreateSecretKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
-
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        keyGen.init(spec)
-        return keyGen.generateKey()
+        // Kept for binary compatibility with callers compiled against older
+        // builds; tokens are no longer stored (the app token is baked in).
+        clearLegacyToken()
     }
 
     companion object {
         const val DEFAULT_SERVER_URL = "https://upload.itsash.in"
-        private const val KEY_ALIAS = "secure_server_token_key_v1"
     }
 }

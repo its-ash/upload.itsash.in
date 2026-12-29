@@ -39,6 +39,9 @@ object BackupEngine {
     private val syncing = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor()
 
+    /** App upload token domain, mirrored in secure/server/src/auth.rs. */
+    private const val TOKEN_PREFIX = "secure-upload-v1:its-ash"
+
     val isSyncing: Boolean
         get() = syncing.get()
 
@@ -49,6 +52,19 @@ object BackupEngine {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
         return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Bearer token sent to the server: SHA-256 of the tagged domain string
+     * below. It is the same constant in the server code, so phones ship
+     * configured and the user never sees a token field. This token can only
+     * upload (ping / check / photos) — the console and destructive endpoints
+     * still need the operator's private SECURE_TOKEN.
+     */
+    fun phoneToken(): String {
+        val data = TOKEN_PREFIX.toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256")
+        return digest.digest(data).joinToString("") { "%02x".format(it) }
     }
 
     fun countDevicePhotosQuick(context: Context): Int {
@@ -130,7 +146,7 @@ object BackupEngine {
                 return true
             }
             val baseUrl = prefs.serverUrl
-            val token = prefs.getToken() ?: return true
+            val token = phoneToken()
 
             val allPhotos = queryAllDeviceImages(context)
             prefs.cachedTotalPhotos = allPhotos.size

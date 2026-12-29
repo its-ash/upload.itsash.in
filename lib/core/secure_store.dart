@@ -49,15 +49,11 @@ class SecureStore extends ChangeNotifier {
   }
 
   Future<String?> saveServer({
-    required String serverUrl,
-    required String token,
     required String deviceName,
   }) async {
-    final err = await platform.configureServer(
-      serverUrl: serverUrl,
-      token: token,
-      deviceName: deviceName,
-    );
+    // The server URL and the upload-only token are baked into the app; the
+    // only user input is the phone's name.
+    final err = await platform.configureServer(deviceName: deviceName);
     await refresh();
     return err;
   }

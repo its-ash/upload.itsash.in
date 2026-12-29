@@ -14,7 +14,9 @@ use tokio_util::io::ReaderStream;
 
 use crate::{
     AppState,
-    auth::{login_handler, logout_handler, require_auth, session_handler},
+    auth::{
+        login_handler, logout_handler, require_auth, require_phone_auth, session_handler,
+    },
     db::{
         CheckItem, DeviceMeta, UploadedPhotoRecord, is_valid_sha256, sanitize_file_name,
         sanitize_mime,
@@ -27,13 +29,18 @@ const APP_JS: &str = include_str!("../web/app.js");
 const FAVICON_SVG: &str = include_str!("../web/favicon.svg");
 
 pub fn build_router(state: Arc<AppState>) -> Router {
-    let protected = Router::new()
+    // Phone-facing endpoints: the derived upload-only token (or an admin
+    // token) authenticates these; admin/UI endpoints stay behind require_auth.
+    let phone = Router::new()
         .route("/api/v1/ping", post(ping_handler))
         .route("/api/v1/check", post(check_batch_handler))
         .route(
             "/api/v1/photos/{sha256}",
             put(upload_photo_handler).layer(DefaultBodyLimit::disable()),
         )
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_phone_auth));
+
+    let protected = Router::new()
         .route("/api/v1/admin/overview", get(overview_handler))
         .route(
             "/api/v1/admin/devices/{device_id}",
@@ -69,6 +76,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/auth/login", post(login_handler))
         .route("/api/v1/auth/logout", post(logout_handler))
         .route("/api/v1/auth/session", get(session_handler))
+        .merge(phone)
         .merge(protected)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(state)

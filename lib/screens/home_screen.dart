@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:theme/theme.dart';
 
@@ -5,7 +7,6 @@ import '../core/media_scan_controller.dart';
 import '../core/secure_platform.dart';
 import '../core/secure_store.dart';
 import '../ui/media_scan/media_scan_screen.dart';
-import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.store});
@@ -16,23 +17,23 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  final _urlCtrl = TextEditingController();
-  final _tokenCtrl = TextEditingController();
+class _HomeScreenState extends State<HomeScreen>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _nameCtrl = TextEditingController();
-  bool _savingServer = false;
-  String? _serverError;
-  bool _seededFields = false;
+  bool _savingName = false;
+  String? _setupError;
+  bool _seededName = false;
   MediaScanController? _scanController;
+  late final AnimationController _shield =
+      AnimationController(vsync: this, duration: const Duration(seconds: 6))
+        ..repeat();
 
   SecureStore get store => widget.store;
 
   MediaScanController _scanControllerFor() {
     final c = _scanController;
     if (c != null) return c;
-    final created = MediaScanController(platform: store.platform);
-    _scanController = created;
-    return created;
+    return _scanController = MediaScanController(platform: store.platform);
   }
 
   void _openMediaScan() {
@@ -52,58 +53,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _urlCtrl.dispose();
-    _tokenCtrl.dispose();
+    _shield.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      store.refresh();
-    }
+    if (state == AppLifecycleState.resumed) store.refresh();
   }
 
-  void _seedFieldsIfNeeded(SecureStateSnapshot s) {
-    if (_seededFields) return;
-    _seededFields = true;
-    _urlCtrl.text = s.serverUrl;
-    _nameCtrl.text = s.deviceName.isNotEmpty ? s.deviceName : s.deviceModel;
-  }
-
-  Future<void> _connectServer(SecureStateSnapshot s) async {
-    final url = _urlCtrl.text.trim();
-    final token = _tokenCtrl.text.trim();
+  Future<void> _saveName(SecureStateSnapshot s) async {
     final name = _nameCtrl.text.trim();
-
-    if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) {
-      setState(() => _serverError = 'Enter a valid http:// or https:// server URL.');
+    if (name.isEmpty) {
+      setState(() => _setupError = 'Give this mobile a name.');
       return;
     }
-    if (token.isEmpty && !s.hasToken) {
-      setState(() => _serverError = 'Enter your server access token.');
-      return;
-    }
-
     setState(() {
-      _savingServer = true;
-      _serverError = null;
+      _savingName = true;
+      _setupError = null;
     });
-
-    final err = await store.saveServer(
-      serverUrl: url,
-      token: token,
-      deviceName: name.isEmpty ? s.deviceModel : name,
-    );
-
+    final err = await store.saveServer(deviceName: name);
     if (!mounted) return;
     setState(() {
-      _savingServer = false;
-      _serverError = err;
-      if (err == null) _tokenCtrl.clear();
+      _savingName = false;
+      _setupError = err;
     });
-
     if (err == null) {
       context.showToast('Backup service armed', status: UiStatus.success);
     }
@@ -116,282 +91,300 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       builder: (context, _) {
         final s = store.snapshot;
         if (store.loading || s == null) {
-          return const UiScaffold(
-            body: Center(child: UiSpinner()),
+          return const UiScaffold(body: Center(child: UiSpinner()));
+        }
+
+        if (!s.isReady) {
+          return _SetupView(
+            snapshot: s,
+            nameCtrl: _nameCtrl,
+            seededName: _seededName,
+            onSeedName: () {
+              if (_seededName) return;
+              _seededName = true;
+              _nameCtrl.text = s.deviceName.isNotEmpty ? s.deviceName : s.deviceModel;
+            },
+            saving: _savingName,
+            error: _setupError,
+            onSave: () => _saveName(s),
+            onAllowPhotos: () => store.grantPhotos(),
+            onAllowBattery: () => store.grantBattery(),
           );
         }
 
-        _seedFieldsIfNeeded(s);
-
-        return UiScaffold(
-          appBar: UiAppBar(
-            title: 'Secure',
-            actions: [
-              UiIconButton(
-                Icons.settings_outlined,
-                tooltip: 'Settings',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SettingsScreen(store: store),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          scrollable: true,
-          maxWidth: 540,
-          body: s.isReady
-              ? _ActiveServiceView(
-                  snapshot: s,
-                  store: store,
-                  onOpenMediaScan: _openMediaScan,
-                )
-              : _PermissionSetupView(
-                  snapshot: s,
-                  store: store,
-                  urlCtrl: _urlCtrl,
-                  tokenCtrl: _tokenCtrl,
-                  nameCtrl: _nameCtrl,
-                  savingServer: _savingServer,
-                  serverError: _serverError,
-                  onConnect: () => _connectServer(s),
-                ),
+        return _SecuredView(
+          snapshot: s,
+          store: store,
+          shield: _shield,
+          onOpenScan: _openMediaScan,
         );
       },
     );
   }
 }
 
-class _PermissionSetupView extends StatelessWidget {
-  const _PermissionSetupView({
+// ─────────────────── setup: name + permissions, no token ───────────────────
+
+class _SetupView extends StatelessWidget {
+  const _SetupView({
     required this.snapshot,
-    required this.store,
-    required this.urlCtrl,
-    required this.tokenCtrl,
     required this.nameCtrl,
-    required this.savingServer,
-    required this.serverError,
-    required this.onConnect,
+    required this.seededName,
+    required this.onSeedName,
+    required this.saving,
+    required this.error,
+    required this.onSave,
+    required this.onAllowPhotos,
+    required this.onAllowBattery,
   });
 
   final SecureStateSnapshot snapshot;
-  final SecureStore store;
-  final TextEditingController urlCtrl;
-  final TextEditingController tokenCtrl;
   final TextEditingController nameCtrl;
-  final bool savingServer;
-  final String? serverError;
-  final VoidCallback onConnect;
+  final bool seededName;
+  final VoidCallback onSeedName;
+  final bool saving;
+  final String? error;
+  final VoidCallback onSave;
+  final VoidCallback onAllowPhotos;
+  final VoidCallback onAllowBattery;
 
   @override
   Widget build(BuildContext context) {
-    return UiColumn(
-      gap: UiSpace.lg,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        UiCard(
-          child: UiColumn(
-            gap: UiSpace.sm,
+    if (!seededName) onSeedName();
+
+    return UiScaffold(
+      appBar: const UiAppBar(title: 'Secure'),
+      scrollable: true,
+      maxWidth: 540,
+      body: UiColumn(
+        gap: UiSpace.lg,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          UiCard(
+            child: UiColumn(
+              gap: UiSpace.sm,
+              children: [
+                const UiIconBox(Icons.verified_user_outlined, size: 44),
+                Text('Almost there', style: context.text.titleLarge),
+                Text(
+                  'Secure copies every photo on this phone to your private '
+                  'server each night at 2 AM. No account, no token: name this '
+                  'mobile and allow the permissions.',
+                  style: context.text.bodyMedium?.copyWith(color: context.colors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          UiListGroup(
+            header: 'Allowed',
             children: [
-              const UiIconBox(Icons.shield_outlined, size: 44),
-              Text('Grant permissions to activate', style: context.text.titleLarge),
-              Text(
-                'Secure runs silently every night with zero notifications and backs up all images on this phone to your server.',
-                style: context.text.bodyMedium?.copyWith(color: context.colors.textMuted),
+              UiListTile(
+                'All device photos & videos',
+                subtitle: snapshot.photosGranted
+                    ? 'Granted'
+                    : 'Needed to copy them at night',
+                icon: Icons.photo_library_outlined,
+                iconStatus: snapshot.photosGranted ? UiStatus.success : UiStatus.accent,
+                trailing: snapshot.photosGranted
+                    ? const UiStatusPill('Granted', status: UiStatus.success)
+                    : UiButton('Allow', size: UiSize.sm, onPressed: onAllowPhotos),
+                onTap: snapshot.photosGranted ? null : onAllowPhotos,
+              ),
+              UiListTile(
+                'Unrestricted background service',
+                subtitle: snapshot.batteryUnrestricted
+                    ? 'Granted'
+                    : 'So the 2 AM run is never skipped',
+                icon: Icons.nights_stay_outlined,
+                iconStatus: snapshot.batteryUnrestricted ? UiStatus.success : UiStatus.accent,
+                trailing: snapshot.batteryUnrestricted
+                    ? const UiStatusPill('Granted', status: UiStatus.success)
+                    : UiButton('Allow', size: UiSize.sm, onPressed: onAllowBattery),
+                onTap: snapshot.batteryUnrestricted ? null : onAllowBattery,
               ),
             ],
           ),
-        ),
-        UiListGroup(
-          header: 'Required permissions',
-          children: [
-            UiListTile(
-              'All device photos',
-              subtitle: snapshot.photosGranted
-                  ? 'Granted'
-                  : 'Allow reading images for nightly backup',
-              icon: Icons.photo_library_outlined,
-              iconStatus: snapshot.photosGranted ? UiStatus.success : UiStatus.accent,
-              trailing: snapshot.photosGranted
-                  ? const UiStatusPill('Granted', status: UiStatus.success)
-                  : UiButton(
-                      'Allow',
-                      size: UiSize.sm,
-                      onPressed: store.grantPhotos,
-                    ),
-              onTap: snapshot.photosGranted ? null : store.grantPhotos,
-            ),
-            UiListTile(
-              'Unrestricted background service',
-              subtitle: snapshot.batteryUnrestricted
-                  ? 'Granted'
-                  : 'Allow nightly sync while phone is idle',
-              icon: Icons.nights_stay_outlined,
-              iconStatus: snapshot.batteryUnrestricted ? UiStatus.success : UiStatus.accent,
-              trailing: snapshot.batteryUnrestricted
-                  ? const UiStatusPill('Granted', status: UiStatus.success)
-                  : UiButton(
-                      'Allow',
-                      size: UiSize.sm,
-                      onPressed: store.grantBattery,
-                    ),
-              onTap: snapshot.batteryUnrestricted ? null : store.grantBattery,
-            ),
-          ],
-        ),
-        if (snapshot.allPermissionsGranted)
           UiCard(
             child: UiColumn(
               gap: UiSpace.md,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Connect backup server', style: context.text.titleMedium),
+                Text('Name this mobile', style: context.text.titleMedium),
                 UiTextField(
                   label: 'Mobile name',
                   hint: snapshot.deviceModel,
                   controller: nameCtrl,
                   prefixIcon: Icons.smartphone_rounded,
                 ),
-                UiTextField(
-                  label: 'Server URL',
-                  hint: 'https://upload.itsash.in',
-                  controller: urlCtrl,
-                  keyboardType: TextInputType.url,
-                  prefixIcon: Icons.dns_outlined,
-                ),
-                UiPasswordField(
-                  label: 'Access token',
-                  hint: snapshot.hasToken ? 'Saved (enter to replace)' : 'Server token',
-                  controller: tokenCtrl,
-                ),
-                if (serverError != null)
-                  UiAlert(serverError!, status: UiStatus.danger),
+                if (error != null) UiAlert(error!, status: UiStatus.danger),
                 UiButton(
-                  'Verify & activate service',
+                  'Save & start backing up',
                   expand: true,
-                  loading: savingServer,
+                  loading: saving,
                   icon: Icons.check_circle_outline_rounded,
-                  onPressed: onConnect,
+                  onPressed: onSave,
                 ),
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────── main screen: animated shield, tap to back up ─────────────
+
+class _SecuredView extends StatelessWidget {
+  const _SecuredView({
+    required this.snapshot,
+    required this.store,
+    required this.shield,
+    required this.onOpenScan,
+  });
+
+  final SecureStateSnapshot snapshot;
+  final SecureStore store;
+  final Animation<double> shield;
+  final VoidCallback onOpenScan;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final lastRun = snapshot.lastSyncAt > 0
+        ? UiFormat.relativeTime(DateTime.fromMillisecondsSinceEpoch(snapshot.lastSyncAt))
+        : 'scheduled for 2 AM';
+
+    return UiScaffold.slivers(
+      gap: UiSpace.lg,
+      appBar: UiAppBar(
+        title: 'Secure',
+        actions: [
+          UiIconButton(
+            Icons.manage_search_rounded,
+            tooltip: 'Hidden media scan',
+            onPressed: onOpenScan,
+          ),
+        ],
+      ),
+      slivers: [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Column(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: snapshot.syncing ? null : store.syncNow,
+                  child: Center(
+                    child: _SecuredAnimation(shield: shield, syncing: snapshot.syncing),
+                  ),
+                ),
+              ),
+              Text(
+                snapshot.syncing ? 'Backing up…' : 'Your device is secured',
+                style: context.text.headlineSmall,
+              ),
+              const SizedBox(height: UiSpace.xs),
+              Text(
+                '${snapshot.syncedPhotos} of ${snapshot.totalPhotos} photos · last run $lastRun'
+                '${snapshot.syncing ? '' : ' · tap to back up now'}',
+                style: context.text.bodySmall?.copyWith(color: colors.textMuted),
+              ),
+              if (snapshot.lastError != null && snapshot.lastError!.isNotEmpty) ...[
+                const SizedBox(height: UiSpace.md),
+                UiAlert(
+                  snapshot.lastError!,
+                  title: 'Last run issue',
+                  status: UiStatus.warning,
+                ),
+              ],
+              const SizedBox(height: UiSpace.lg),
+            ],
+          ),
+        ),
       ],
     );
   }
 }
 
-class _ActiveServiceView extends StatelessWidget {
-  const _ActiveServiceView({
-    required this.snapshot,
-    required this.store,
-    required this.onOpenMediaScan,
-  });
+/// Google-style animated core: a pulsing success ring behind the shield with
+/// slow, always-on color drift (Google blue → green → yellow → red cycle),
+/// steady except while backing up.
+class _SecuredAnimation extends StatelessWidget {
+  const _SecuredAnimation({required this.shield, required this.syncing});
 
-  final SecureStateSnapshot snapshot;
-  final SecureStore store;
-  final VoidCallback onOpenMediaScan;
+  final Animation<double> shield;
+  final bool syncing;
 
-  String _formatHour(int hour) {
-    final h = hour % 24;
-    if (h == 0) return '12:00 AM';
-    if (h < 12) return '$h:00 AM';
-    if (h == 12) return '12:00 PM';
-    return '${h - 12}:00 PM';
-  }
+  // Google's four brand hues.
+  static const _ring = [
+    Color(0xFF4285F4), // blue
+    Color(0xFF34A853), // green
+    Color(0xFFFBBC05), // yellow
+    Color(0xFFEA4335), // red
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final lastSyncText = snapshot.lastSyncAt > 0
-        ? UiFormat.relativeTime(
-            DateTime.fromMillisecondsSinceEpoch(snapshot.lastSyncAt),
-          )
-        : 'Scheduled for tonight';
-
-    return UiColumn(
-      gap: UiSpace.lg,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        UiCard(
-          child: UiColumn(
-            gap: UiSpace.md,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AnimatedBuilder(
+      animation: shield,
+      builder: (context, _) {
+        final t = shield.value;
+        // Which hue segment and how far into it (one full color cycle per lap).
+        final p = (t * _ring.length) % 1.0;
+        final i = (t * _ring.length).floor() % _ring.length;
+        final c = Color.lerp(_ring[i], _ring[(i + 1) % _ring.length], p)!;
+        // Slow breathe so the mark feels alive without stealing attention.
+        final breathe = 0.5 + 0.5 * math.sin(t * 2 * math.pi);
+        final size = 190 + 14 * breathe;
+        return SizedBox(
+          width: 240,
+          height: 240,
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              UiRow(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const UiIconBox(
-                    Icons.verified_user_outlined,
-                    status: UiStatus.success,
-                    size: 44,
+              // Soft halo.
+              Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [c.withValues(alpha: 0.16), c.withValues(alpha: 0.0)],
                   ),
-                  UiStatusPill(
-                    snapshot.syncing
-                        ? 'Backing up'
-                        : 'Active · ${_formatHour(snapshot.nightHour)}',
-                    status: UiStatus.success,
-                    pulse: snapshot.syncing,
-                    dot: !snapshot.syncing,
-                  ),
-                ],
-              ),
-              Text('Nightly photo backup is active', style: context.text.titleLarge),
-              Text(
-                'Runs silently in the background every night without notifications.',
-                style: context.text.bodyMedium?.copyWith(color: context.colors.textMuted),
-              ),
-              if (snapshot.syncing) const UiProgressBar(null),
-              UiKeyValueList([
-                UiKeyValue('Mobile', snapshot.deviceName),
-                UiKeyValue(
-                  'Backed up',
-                  '${snapshot.syncedPhotos} of ${snapshot.totalPhotos} photos',
                 ),
-                UiKeyValue('Last run', lastSyncText),
-              ]),
-              UiButton(
-                snapshot.syncing ? 'Backup running…' : 'Back up now',
-                variant: UiButtonVariant.soft,
-                expand: true,
-                loading: snapshot.syncing,
-                icon: Icons.cloud_upload_outlined,
-                onPressed: snapshot.syncing ? null : store.syncNow,
+              ),
+              // Progress ring: full circle when synced, sweeping while syncing.
+              SizedBox(
+                width: size,
+                height: size,
+                child: CircularProgressIndicator(
+                  value: syncing ? p : 1,
+                  strokeWidth: 5,
+                  strokeCap: StrokeCap.round,
+                  color: c,
+                  backgroundColor: c.withValues(alpha: 0.15),
+                ),
+              ),
+              // Shield core.
+              Container(
+                width: 120,
+                height: 120,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: c.withValues(alpha: 0.12),
+                ),
+                child: Icon(
+                  Icons.verified_user_rounded,
+                  size: 64,
+                  color: c,
+                ),
               ),
             ],
           ),
-        ),
-        UiCard(
-          onTap: onOpenMediaScan,
-          child: UiRow(
-            children: [
-              const UiIconBox(Icons.manage_search_rounded, size: 44),
-              const SizedBox(width: UiSpace.md),
-              Expanded(
-                child: UiColumn(
-                  gap: UiSpace.xxs,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Hidden media scan', style: context.text.titleMedium),
-                    Text(
-                      'Find hidden, deleted and disguised photos & videos',
-                      style: context.text.bodySmall?.copyWith(
-                        color: context.colors.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, color: context.colors.textMuted),
-            ],
-          ),
-        ),
-        if (snapshot.lastError != null && snapshot.lastError!.isNotEmpty)
-          UiAlert(
-            snapshot.lastError!,
-            title: 'Last run issue',
-            status: UiStatus.warning,
-          ),
-      ],
+        );
+      },
     );
   }
 }

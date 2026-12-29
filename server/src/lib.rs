@@ -55,6 +55,8 @@ mod tests {
     use sha2::{Digest, Sha256};
     use tower::ServiceExt;
 
+    use crate::auth::AuthConfig;
+
     #[tokio::test]
     async fn multi_device_dedup_and_delete_gc() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -226,6 +228,72 @@ mod tests {
             serde_json::from_slice(&res.into_body().collect().await?.to_bytes())?;
         assert_eq!(del2["purged_blobs"].as_u64(), Some(1));
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn phone_upload_token_gates_phone_endpoints_only() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let admin = "operator-admin-token";
+        let app = create_app(dir.path(), admin)?;
+        let phone = AuthConfig::new(admin).upload_token();
+        assert_ne!(phone, admin);
+
+        // Phone token passes the phone endpoints…
+        for (method, uri) in [
+            ("POST", "/api/v1/check"),
+            ("PUT", "/api/v1/photos/<hash>"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri.replace("<hash>", &"0".repeat(64)))
+                        .header(header::AUTHORIZATION, format!("Bearer {phone}"))
+                        .body(Body::empty())?,
+                )
+                .await?;
+            // check fails on empty body with 400/422, not 401: auth passed.
+            assert_ne!(res.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
+        }
+
+        // …but cannot open the console or admin overview.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/overview")
+                    .header(header::AUTHORIZATION, format!("Bearer {phone}"))
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "token": phone }).to_string(),
+                    ))?,
+            )
+            .await?;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        // Admin token still works everywhere (back-compat).
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/overview")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin}"))
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_ne!(res.status(), StatusCode::UNAUTHORIZED);
         Ok(())
     }
 }

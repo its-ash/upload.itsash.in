@@ -39,10 +39,9 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "configureServer" -> {
-                        val url = call.argument<String>("serverUrl")?.trim().orEmpty()
-                        val rawToken = call.argument<String>("token")?.trim().orEmpty()
+                        val serverUrl = call.argument<String>("serverUrl")?.trim().orEmpty()
                         val devName = call.argument<String>("deviceName")?.trim().orEmpty()
-                        configureServerAsync(url, rawToken, devName, result)
+                        configureServerAsync(serverUrl, devName, result)
                     }
 
                     "updateSchedule" -> {
@@ -119,7 +118,7 @@ class MainActivity : FlutterActivity() {
             "batteryUnrestricted" to batteryOk,
             "configured" to prefs.isConfigured,
             "serverUrl" to prefs.serverUrl,
-            "hasToken" to prefs.hasToken,
+            "hasToken" to true,
             "deviceId" to prefs.deviceId,
             "deviceName" to prefs.deviceName,
             "deviceModel" to prefs.hardwareModel,
@@ -223,32 +222,30 @@ class MainActivity : FlutterActivity() {
 
     private fun configureServerAsync(
         serverUrl: String,
-        rawToken: String,
         deviceName: String,
         result: MethodChannel.Result,
     ) {
         val prefs = SecurePrefs(this)
-        val effectiveToken = rawToken.ifEmpty { prefs.getToken().orEmpty() }
-        if (effectiveToken.isBlank()) {
-            result.success("Enter a valid server access token.")
+        val effectiveUrl = serverUrl.ifBlank { SecurePrefs.DEFAULT_SERVER_URL }
+        val effectiveName = deviceName.trim()
+        if (effectiveName.isEmpty()) {
+            result.success("Give this mobile a name.")
             return
         }
-        val effectiveName = deviceName.ifEmpty { prefs.deviceName }
         val devId = prefs.deviceId
         val model = prefs.hardwareModel
 
         bgExecutor.execute {
             val err = BackupEngine.pingServer(
-                serverUrl = serverUrl,
-                token = effectiveToken,
+                serverUrl = effectiveUrl,
+                token = BackupEngine.phoneToken(),
                 deviceId = devId,
                 deviceName = effectiveName,
                 deviceModel = model,
             )
             if (err == null) {
-                prefs.serverUrl = serverUrl
-                if (rawToken.isNotEmpty()) prefs.saveToken(rawToken)
-                prefs.deviceName = effectiveName
+                prefs.serverUrl = effectiveUrl
+                prefs.saveDeviceName(effectiveName)
                 BackupScheduler.armNightly(applicationContext)
                 BackupEngine.triggerAsync(applicationContext)
             }

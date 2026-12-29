@@ -96,7 +96,6 @@ class SecureStateSnapshot {
     required this.batteryUnrestricted,
     required this.configured,
     required this.serverUrl,
-    required this.hasToken,
     required this.deviceId,
     required this.deviceName,
     required this.deviceModel,
@@ -116,7 +115,6 @@ class SecureStateSnapshot {
       batteryUnrestricted: map['batteryUnrestricted'] == true,
       configured: map['configured'] == true,
       serverUrl: (map['serverUrl'] as String?) ?? '',
-      hasToken: map['hasToken'] == true,
       deviceId: (map['deviceId'] as String?) ?? '',
       deviceName: (map['deviceName'] as String?) ?? '',
       deviceModel: (map['deviceModel'] as String?) ?? 'Android',
@@ -135,7 +133,6 @@ class SecureStateSnapshot {
   final bool batteryUnrestricted;
   final bool configured;
   final String serverUrl;
-  final bool hasToken;
   final String deviceId;
   final String deviceName;
   final String deviceModel;
@@ -156,11 +153,10 @@ abstract class SecurePlatform {
   Future<SecureStateSnapshot> getStatus();
   Future<bool> requestPhotosPermission();
   Future<void> requestBatteryExemption();
-  Future<String?> configureServer({
-    required String serverUrl,
-    required String token,
-    required String deviceName,
-  });
+
+  /// Saves the device name and connects. The server URL and the upload-only
+  /// token are baked in; no token field exists anywhere.
+  Future<String?> configureServer({required String deviceName});
   Future<void> updateSchedule({required int nightHour, required bool wifiOnly});
   Future<void> triggerSyncNow();
 
@@ -203,14 +199,8 @@ class MethodChannelSecurePlatform implements SecurePlatform {
   }
 
   @override
-  Future<String?> configureServer({
-    required String serverUrl,
-    required String token,
-    required String deviceName,
-  }) async {
+  Future<String?> configureServer({required String deviceName}) async {
     return _channel.invokeMethod<String>('configureServer', {
-      'serverUrl': serverUrl,
-      'token': token,
       'deviceName': deviceName,
     });
   }
