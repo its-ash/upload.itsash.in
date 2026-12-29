@@ -16,6 +16,12 @@ trap 'rmdir "$LOCK"' EXIT
 export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 . "$HOME/.cargo/env" 2>/dev/null || true
 
+# pm2 lives under the active nvm node; systemd children get no nvm.
+if ! command -v pm2 >/dev/null 2>&1; then
+    NVMBIN=$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1)
+    [ -n "${NVMBIN:-}" ] && export PATH="$NVMBIN:$PATH"
+fi
+
 echo "$(date -Is) pulling…"
 git fetch origin main --quiet
 LOCAL=$(git rev-parse HEAD)
