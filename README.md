@@ -17,9 +17,11 @@ Silent nightly device photo backup to your dedicated Rust server.
 ## Install
 
 - **APK**: build with `make build` or download `secure.apk` from your release.
-- **Server (`ash`)**: runs under pm2; pushes to `main` auto-deploy via the
-  GitHub webhook (HMAC-verified receiver at `https://upload.itsash.in/webhook`).
-  Manual: `ssh ash 'cd /home/upload.itsash.in/server && ./deploy.sh'`.
+- **Server (`ash`)**: pm2-managed; **pushes to `main` auto-deploy** via the
+  HMAC-verified GitHub webhook `https://upload.itsash.in/webhook`
+  (`server/webhook-secure.py` → `server/deploy.sh`; shared secret in
+  `/etc/secure-webhook/secret`). Manual fallback:
+  `ssh ash 'cd /home/upload.itsash.in/server && ./deploy.sh'`.
 - **Rust Server (any host)**:
   ```bash
   cd server
