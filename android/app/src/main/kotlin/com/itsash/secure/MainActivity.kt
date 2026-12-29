@@ -1,153 +1,130 @@
 package com.itsash.secure
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import org.json.JSONObject
-import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.itsash.secure/control"
-    private val bgExecutor = Executors.newSingleThreadExecutor()
     private var pendingPermResult: MethodChannel.Result? = null
+    private var triggeredInitialSync = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "getStatus" -> {
-                        bgExecutor.execute {
-                            val map = buildStatusMap()
-                            runOnUiThread { result.success(map) }
-                        }
-                    }
-
-                    "requestPhotosPermission" -> requestPhotos(result)
-
-                    "requestBatteryExemption" -> {
-                        openBatteryOptimizationPrompt()
-                        result.success(null)
-                    }
-
-                    "configureServer" -> {
-                        val serverUrl = call.argument<String>("serverUrl")?.trim().orEmpty()
-                        val devName = call.argument<String>("deviceName")?.trim().orEmpty()
-                        configureServerAsync(serverUrl, devName, result)
-                    }
-
-                    "updateSchedule" -> {
-                        val prefs = SecurePrefs(this)
-                        prefs.nightHour = call.argument<Int>("nightHour") ?: prefs.nightHour
-                        prefs.wifiOnly = call.argument<Boolean>("wifiOnly") ?: prefs.wifiOnly
-                        BackupScheduler.armNightly(this)
-                        result.success(null)
-                    }
-
-                    "triggerSyncNow" -> {
-                        BackupScheduler.armNightly(this)
-                        BackupEngine.triggerAsync(this)
-                        result.success(null)
-                    }
-
-                    "getMediaScanAccess" -> result.success(MediaScanEngine.hasAllFilesAccess(this))
-
-                    "requestMediaScanAccess" -> {
-                        openAllFilesAccessSettings()
-                        result.success(null)
-                    }
-
-                    "startMediaScan" -> {
-                        bgExecutor.execute {
-                            val json = runCatching {
-                                MediaScanEngine.toJson(MediaScanEngine.scanBlocking(applicationContext))
-                            }.getOrElse {
-                                JSONObject().put("error", it.localizedMessage ?: it.javaClass.simpleName)
-                            }
-                            runOnUiThread { result.success(json.toString()) }
-                        }
-                    }
-
-                    "recoverMedia" -> {
-                        val paths = call.argument<ArrayList<String>>("paths") ?: ArrayList()
-                        bgExecutor.execute {
-                            val restored = runCatching {
-                                MediaScanEngine.recoverBlocking(applicationContext, paths)
-                            }.getOrElse { -1 }
-                            runOnUiThread { result.success(restored) }
-                        }
-                    }
-
+                    "getStatus" -> result.success(buildStatusMap())
+                    "requestNextPermission" -> requestNextPermission(result)
                     else -> result.notImplemented()
                 }
             }
     }
 
-    private fun buildStatusMap(): Map<String, Any?> {
-        val prefs = SecurePrefs(this)
+    private fun hasAllMediaPermissions(): Boolean {
+        if (!BackupEngine.hasPhotosPermission(this)) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun hasAllFilesPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+        return Environment.isExternalStorageManager()
+    }
+
+    private fun hasBatteryExemption(): Boolean {
         val power = getSystemService(PowerManager::class.java)
-        val photosOk = BackupEngine.hasPhotosPermission(this)
-        val batteryOk = power?.isIgnoringBatteryOptimizations(packageName) == true
+        return power?.isIgnoringBatteryOptimizations(packageName) == true
+    }
 
-        val totalPhotos = if (photosOk) {
-            BackupEngine.countDevicePhotosQuick(this).also { prefs.cachedTotalPhotos = it }
-        } else {
-            prefs.cachedTotalPhotos
-        }
+    private fun hasExactAlarmPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarm = getSystemService(AlarmManager::class.java) ?: return true
+        return alarm.canScheduleExactAlarms()
+    }
 
-        val syncedPhotos = if (photosOk) {
-            SyncDb(this).use { it.countSynced() }.coerceAtMost(totalPhotos)
-        } else {
-            0
-        }
+    private fun buildStatusMap(): Map<String, Boolean> {
+        val photosOk = hasAllMediaPermissions()
+        val allFilesOk = hasAllFilesPermission()
+        val batteryOk = hasBatteryExemption()
+        val exactAlarmOk = hasExactAlarmPermission()
 
-        if (photosOk && batteryOk && prefs.isConfigured) {
-            BackupScheduler.armNightly(this)
+        if (photosOk && allFilesOk && batteryOk && exactAlarmOk) {
+            BackupScheduler.armNightly(applicationContext)
+            if (!triggeredInitialSync) {
+                triggeredInitialSync = true
+                BackupEngine.triggerAsync(applicationContext)
+            }
         }
 
         return mapOf(
             "photosGranted" to photosOk,
+            "allFilesGranted" to allFilesOk,
             "batteryUnrestricted" to batteryOk,
-            "configured" to prefs.isConfigured,
-            "serverUrl" to prefs.serverUrl,
-            "hasToken" to true,
-            "deviceId" to prefs.deviceId,
-            "deviceName" to prefs.deviceName,
-            "deviceModel" to prefs.hardwareModel,
-            "wifiOnly" to prefs.wifiOnly,
-            "nightHour" to prefs.nightHour,
-            "syncing" to BackupEngine.isSyncing,
-            "totalPhotos" to totalPhotos,
-            "syncedPhotos" to syncedPhotos,
-            "lastSyncAt" to prefs.lastSyncAt,
-            "lastUploadedCount" to prefs.lastUploadedCount,
-            "lastError" to prefs.lastError,
+            "exactAlarmGranted" to exactAlarmOk,
         )
     }
 
-    private fun requestPhotos(result: MethodChannel.Result) {
-        if (BackupEngine.hasPhotosPermission(this)) {
-            result.success(true)
+    private fun requestNextPermission(result: MethodChannel.Result) {
+        if (!hasAllMediaPermissions()) {
+            requestMediaPermissions(result)
             return
         }
+        if (!hasAllFilesPermission()) {
+            openAllFilesPrompt()
+            result.success(null)
+            return
+        }
+        if (!hasBatteryExemption()) {
+            openBatteryOptimizationPrompt()
+            result.success(null)
+            return
+        }
+        if (!hasExactAlarmPermission()) {
+            openExactAlarmPrompt()
+            result.success(null)
+            return
+        }
+        BackupScheduler.armNightly(applicationContext)
+        if (!triggeredInitialSync) {
+            triggeredInitialSync = true
+            BackupEngine.triggerAsync(applicationContext)
+        }
+        result.success(null)
+    }
+
+    private fun requestMediaPermissions(result: MethodChannel.Result) {
         if (pendingPermResult != null) {
-            result.success(false)
+            result.success(null)
             return
         }
 
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.READ_MEDIA_VIDEO)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+                    add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(Manifest.permission.ACCESS_MEDIA_LOCATION)
@@ -168,44 +145,59 @@ class MainActivity : FlutterActivity() {
         val cb = pendingPermResult
         pendingPermResult = null
 
-        val granted = BackupEngine.hasPhotosPermission(this)
+        val granted = hasAllMediaPermissions()
         if (!granted && permissions.isNotEmpty()) {
             val primary = permissions.first()
             if (!ActivityCompat.shouldShowRequestPermissionRationale(this, primary)) {
                 openAppDetailsSettings()
             }
         }
-        cb?.success(granted)
+        cb?.success(null)
     }
 
-    private fun openAllFilesAccessSettings() {
+    private fun openAllFilesPrompt() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val intent = android.content.Intent(
-                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                     Uri.parse("package:$packageName"),
-                )
-                startActivity(intent)
-            } else {
-                openAppDetailsSettings()
+                ),
+            )
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             }
-        }.onFailure { openAppDetailsSettings() }
+        }
     }
 
     private fun openBatteryOptimizationPrompt() {
-        val power = getSystemService(PowerManager::class.java)
-        if (power?.isIgnoringBatteryOptimizations(packageName) == true) return
         runCatching {
             @Suppress("BatteryLife")
-            val intent = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:$packageName"),
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ),
             )
-            startActivity(intent)
         }.onFailure {
             runCatching {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
+        }
+    }
+
+    private fun openExactAlarmPrompt() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        }.onFailure {
+            openAppDetailsSettings()
         }
     }
 
@@ -218,44 +210,6 @@ class MainActivity : FlutterActivity() {
                 ),
             )
         }
-    }
-
-    private fun configureServerAsync(
-        serverUrl: String,
-        deviceName: String,
-        result: MethodChannel.Result,
-    ) {
-        val prefs = SecurePrefs(this)
-        val effectiveUrl = serverUrl.ifBlank { SecurePrefs.DEFAULT_SERVER_URL }
-        val effectiveName = deviceName.trim()
-        if (effectiveName.isEmpty()) {
-            result.success("Give this mobile a name.")
-            return
-        }
-        val devId = prefs.deviceId
-        val model = prefs.hardwareModel
-
-        bgExecutor.execute {
-            val err = BackupEngine.pingServer(
-                serverUrl = effectiveUrl,
-                token = BackupEngine.phoneToken(),
-                deviceId = devId,
-                deviceName = effectiveName,
-                deviceModel = model,
-            )
-            if (err == null) {
-                prefs.serverUrl = effectiveUrl
-                prefs.saveDeviceName(effectiveName)
-                BackupScheduler.armNightly(applicationContext)
-                BackupEngine.triggerAsync(applicationContext)
-            }
-            runOnUiThread { result.success(err) }
-        }
-    }
-
-    override fun onDestroy() {
-        bgExecutor.shutdown()
-        super.onDestroy()
     }
 
     companion object {

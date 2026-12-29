@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,7 +34,13 @@ object BackupScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val nextRunMs = computeNextNightMillis(prefs.nightHour)
-        alarm?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextRunMs, pi)
+        if (alarm != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarm.canScheduleExactAlarms()) {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextRunMs, pi)
+            } else {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextRunMs, pi)
+            }
+        }
 
         // 2. Arm persisted 24h JobScheduler safety net.
         val netType = if (prefs.wifiOnly) {

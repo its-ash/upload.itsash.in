@@ -2,123 +2,76 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:secure/core/secure_platform.dart';
 import 'package:secure/core/secure_store.dart';
 import 'package:secure/main.dart';
+import 'package:theme/theme.dart';
 
 class FakeSecurePlatform implements SecurePlatform {
-  SecureStateSnapshot state = const SecureStateSnapshot(
+  SecureStatus status = const SecureStatus(
     photosGranted: false,
+    allFilesGranted: false,
     batteryUnrestricted: false,
-    configured: false,
-    serverUrl: '',
-    deviceId: 'phone-test-1',
-    deviceName: '',
-    deviceModel: 'Pixel 8',
-    wifiOnly: false,
-    nightHour: 2,
-    syncing: false,
-    totalPhotos: 42,
-    syncedPhotos: 0,
-    lastSyncAt: 0,
-    lastUploadedCount: 0,
-    lastError: null,
+    exactAlarmGranted: false,
   );
 
   @override
-  Future<SecureStateSnapshot> getStatus() async => state;
+  Future<SecureStatus> getStatus() async => status;
 
   @override
-  Future<bool> requestPhotosPermission() async {
-    state = _copy(photosGranted: true);
-    return true;
-  }
-
-  @override
-  Future<void> requestBatteryExemption() async {
-    state = _copy(batteryUnrestricted: true);
-  }
-
-  @override
-  Future<String?> configureServer({required String deviceName}) async {
-    if (deviceName.trim().isEmpty) return 'Give this mobile a name.';
-    state = _copy(configured: true, deviceName: deviceName, syncedPhotos: 42, lastSyncAt: 1766970000000);
-    return null;
-  }
-
-  SecureStateSnapshot _copy({
-    bool? photosGranted,
-    bool? batteryUnrestricted,
-    bool? configured,
-    String? deviceName,
-    int? syncedPhotos,
-    int? lastSyncAt,
-    String? lastError,
-  }) =>
-      SecureStateSnapshot(
-        photosGranted: photosGranted ?? state.photosGranted,
-        batteryUnrestricted: batteryUnrestricted ?? state.batteryUnrestricted,
-        configured: configured ?? state.configured,
-        serverUrl: 'https://upload.itsash.in',
-        deviceId: state.deviceId,
-        deviceName: deviceName ?? state.deviceName,
-        deviceModel: state.deviceModel,
-        wifiOnly: state.wifiOnly,
-        nightHour: 2,
-        syncing: state.syncing,
-        totalPhotos: state.totalPhotos,
-        syncedPhotos: syncedPhotos ?? state.syncedPhotos,
-        lastSyncAt: lastSyncAt ?? state.lastSyncAt,
-        lastUploadedCount: state.lastUploadedCount,
-        lastError: lastError ?? state.lastError,
+  Future<void> requestNextPermission() async {
+    if (!status.photosGranted) {
+      status = const SecureStatus(
+        photosGranted: true,
+        allFilesGranted: false,
+        batteryUnrestricted: false,
+        exactAlarmGranted: false,
       );
-
-  @override
-  Future<void> updateSchedule({
-    required int nightHour,
-    required bool wifiOnly,
-  }) async {}
-
-  @override
-  Future<void> triggerSyncNow() async {}
-
-  @override
-  Future<bool> getMediaScanAccess() async => true;
-
-  @override
-  Future<void> requestMediaScanAccess() async {}
-
-  @override
-  Future<MediaScanResult> startMediaScan() async => const MediaScanResult(items: []);
-
-  @override
-  Future<int> recoverMedia(List<String> paths) async => paths.length;
+    } else if (!status.allFilesGranted) {
+      status = const SecureStatus(
+        photosGranted: true,
+        allFilesGranted: true,
+        batteryUnrestricted: false,
+        exactAlarmGranted: false,
+      );
+    } else if (!status.batteryUnrestricted) {
+      status = const SecureStatus(
+        photosGranted: true,
+        allFilesGranted: true,
+        batteryUnrestricted: true,
+        exactAlarmGranted: false,
+      );
+    } else {
+      status = const SecureStatus(
+        photosGranted: true,
+        allFilesGranted: true,
+        batteryUnrestricted: true,
+        exactAlarmGranted: true,
+      );
+    }
+  }
 }
 
 void main() {
-  // The secured home runs an infinite shield animation, so pumps are timed
-  // instead of pumpAndSettle (which never settles there).
-  testWidgets('Name + permissions flow reaches the secured home', (tester) async {
+  testWidgets('Shows Grant access button until all permissions granted, then only Secured', (tester) async {
     final fake = FakeSecurePlatform();
     final store = SecureStore(platform: fake);
     await store.refresh();
 
     await tester.pumpWidget(SecureApp(store: store));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
 
-    expect(find.text('Almost there'), findsOneWidget);
-    expect(find.text('All device photos & videos'), findsOneWidget);
-    expect(find.text('Unrestricted background service'), findsOneWidget);
+    expect(find.text('Grant access'), findsOneWidget);
+    expect(find.text('Secured'), findsNothing);
 
-    await store.grantPhotos();
-    await store.grantBattery();
-    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.text('Grant access'));
+      await tester.pump();
+      expect(find.text('Grant access'), findsOneWidget);
+    }
 
-    expect(find.text('Name this mobile'), findsOneWidget);
+    await tester.tap(find.text('Grant access'));
+    await tester.pump();
 
-    await store.saveServer(deviceName: 'Ash Pixel');
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(find.text('Your device is secured'), findsOneWidget);
-    expect(find.textContaining('42 of 42 photos · last run '), findsOneWidget);
-    expect(find.textContaining('· tap to back up now'), findsOneWidget);
+    expect(find.text('Grant access'), findsNothing);
+    expect(find.text('Secured'), findsOneWidget);
+    expect(find.byType(UiProgressRing), findsOneWidget);
   });
 }
