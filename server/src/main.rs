@@ -23,11 +23,11 @@ async fn main() -> Result<()> {
 
     let Some(token) = token else {
         bail!(
-            "SECURE_TOKEN environment variable is required (set a strong token of at least 16 characters)"
+            "SECURE_TOKEN environment variable is required (set a strong token of at least 6 characters)"
         );
     };
-    if token.len() < 8 {
-        bail!("SECURE_TOKEN must be at least 8 characters long");
+    if token.len() < 6 {
+        bail!("SECURE_TOKEN must be at least 6 characters long");
     }
 
     let bind_addr =

@@ -1,0 +1,17 @@
+[Unit]
+Description=Secure server GitHub webhook receiver
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/upload.itsash.in/server/webhook-secure.py
+Restart=always
+RestartSec=5
+User=root
+NoNewPrivileges=true
+ProtectSystem=full
+ReadOnlyPaths=/home/upload.itsash.in/server /etc/secure-webhook
+ReadWritePaths=/var/log
+
+[Install]
+WantedBy=multi-user.target
