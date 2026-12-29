@@ -11,6 +11,7 @@
     nextCursor: null,
     selectedHashes: new Set(),
     lightboxIndex: -1,
+    lightboxZoomed: false,
     pendingConfirm: null,
     theme: localStorage.getItem('secure_ui_theme') || 'light',
   };
@@ -28,6 +29,11 @@
     for (const btn of document.querySelectorAll('[data-theme-choice]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.themeChoice === choice));
     }
+  }
+
+  function setSidebarOpen(open) {
+    el('sidebar').classList.toggle('is-open', open);
+    el('sidebarBackdrop').hidden = !open;
   }
 
   function formatBytes(bytes) {
@@ -90,6 +96,7 @@
   }
 
   function showLogin() {
+    setSidebarOpen(false);
     el('appView').hidden = true;
     el('loginView').hidden = false;
     el('tokenInput').focus();
@@ -164,13 +171,13 @@
 
       btn.append(top, sub);
       btn.addEventListener('click', async () => {
+        setSidebarOpen(false);
         if (state.activeDeviceId === dev.id) return;
         state.activeDeviceId = dev.id;
         state.activeBucket = '';
         state.searchQuery = '';
         el('searchInput').value = '';
         state.selectedHashes.clear();
-        el('sidebar').classList.remove('is-open');
         renderDeviceList();
         await loadDevicePhotos(true);
       });
@@ -254,9 +261,30 @@
       const section = document.createElement('section');
       section.className = 'date-group';
 
+      const headerRow = document.createElement('div');
+      headerRow.className = 'date-group-header';
+
       const heading = document.createElement('h2');
       heading.className = 'date-heading';
       heading.textContent = dayLabel;
+
+      const dayHashes = entries.map((e) => e.photo.sha256);
+      const allDaySelected = dayHashes.every((h) => state.selectedHashes.has(h));
+      const dayBtn = document.createElement('button');
+      dayBtn.type = 'button';
+      dayBtn.className = 'date-select-btn';
+      dayBtn.textContent = allDaySelected ? 'Deselect day' : 'Select day';
+      dayBtn.addEventListener('click', () => {
+        if (allDaySelected) {
+          for (const h of dayHashes) state.selectedHashes.delete(h);
+        } else {
+          for (const h of dayHashes) state.selectedHashes.add(h);
+        }
+        renderPhotos();
+        updateSelectionBar();
+      });
+
+      headerRow.append(heading, dayBtn);
 
       const grid = document.createElement('div');
       grid.className = 'photo-grid';
@@ -305,9 +333,24 @@
         grid.append(card);
       }
 
-      section.append(heading, grid);
+      section.append(headerRow, grid);
       container.append(section);
     }
+  }
+
+  function areAllLoadedSelected() {
+    return state.photos.length > 0 && state.photos.every((p) => state.selectedHashes.has(p.sha256));
+  }
+
+  function toggleSelectAllLoaded() {
+    if (state.photos.length === 0) return;
+    if (areAllLoadedSelected()) {
+      state.selectedHashes.clear();
+    } else {
+      for (const p of state.photos) state.selectedHashes.add(p.sha256);
+    }
+    renderPhotos();
+    updateSelectionBar();
   }
 
   function toggleSelectHash(hash) {
@@ -316,28 +359,38 @@
     } else {
       state.selectedHashes.add(hash);
     }
-    for (const card of document.querySelectorAll(`.photo-card[data-hash="${hash}"]`)) {
-      const sel = state.selectedHashes.has(hash);
-      card.dataset.selected = String(sel);
-      const btn = card.querySelector('.photo-select-toggle');
-      if (btn) {
-        btn.setAttribute('aria-pressed', String(sel));
-        btn.textContent = sel ? '✓' : '';
-      }
-    }
+    renderPhotos();
     updateSelectionBar();
   }
 
   function updateSelectionBar() {
     const count = state.selectedHashes.size;
+    const allSel = areAllLoadedSelected();
+    const toolbarBtn = el('toolbarSelectAllBtn');
+    toolbarBtn.disabled = state.photos.length === 0;
+    toolbarBtn.textContent = allSel ? 'Deselect all' : 'Select all';
+
     const bar = el('selectionBar');
     bar.hidden = count === 0;
     el('selectionCount').textContent = `${count.toLocaleString()} selected`;
+    el('selectAllBtn').textContent = allSel ? 'Deselect all' : 'Select all';
+  }
+
+  function setLightboxZoom(zoomed) {
+    state.lightboxZoomed = zoomed;
+    const stage = el('lightboxStage');
+    const btn = el('lightboxZoomBtn');
+    stage.classList.toggle('is-zoomed', zoomed);
+    btn.setAttribute('aria-pressed', String(zoomed));
+    btn.textContent = zoomed ? 'Fit' : 'Zoom';
+    el('lightboxViewport').scrollTop = 0;
+    el('lightboxViewport').scrollLeft = 0;
   }
 
   function openLightbox(index) {
     if (index < 0 || index >= state.photos.length) return;
     state.lightboxIndex = index;
+    setLightboxZoom(false);
     const p = state.photos[index];
 
     el('lightboxTitle').textContent = p.file_name;
@@ -418,9 +471,32 @@
     }
   }
 
+  function setupLightboxSwipe() {
+    const stage = el('lightboxStage');
+    let startX = 0;
+    let startY = 0;
+    stage.addEventListener('touchstart', (e) => {
+      if (state.lightboxZoomed || e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      if (state.lightboxZoomed || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+      if (dx < 0 && state.lightboxIndex < state.photos.length - 1) {
+        openLightbox(state.lightboxIndex + 1);
+      } else if (dx > 0 && state.lightboxIndex > 0) {
+        openLightbox(state.lightboxIndex - 1);
+      }
+    }, { passive: true });
+  }
+
   function bindEvents() {
     applyTheme(state.theme);
     setupDialogLightDismissFallback();
+    setupLightboxSwipe();
 
     for (const btn of document.querySelectorAll('[data-theme-choice]')) {
       btn.addEventListener('click', () => applyTheme(btn.dataset.themeChoice));
@@ -464,8 +540,10 @@
 
     el('refreshBtn').addEventListener('click', () => loadOverview(true));
     el('mobileMenuBtn').addEventListener('click', () => {
-      el('sidebar').classList.toggle('is-open');
+      setSidebarOpen(!el('sidebar').classList.contains('is-open'));
     });
+    el('closeSidebarBtn').addEventListener('click', () => setSidebarOpen(false));
+    el('sidebarBackdrop').addEventListener('click', () => setSidebarOpen(false));
 
     let searchDebounce = null;
     el('searchInput').addEventListener('input', (e) => {
@@ -478,11 +556,8 @@
 
     el('loadMoreBtn').addEventListener('click', () => loadDevicePhotos(false));
 
-    el('selectAllBtn').addEventListener('click', () => {
-      for (const p of state.photos) state.selectedHashes.add(p.sha256);
-      renderPhotos();
-      updateSelectionBar();
-    });
+    el('toolbarSelectAllBtn').addEventListener('click', toggleSelectAllLoaded);
+    el('selectAllBtn').addEventListener('click', toggleSelectAllLoaded);
 
     el('clearSelectionBtn').addEventListener('click', () => {
       state.selectedHashes.clear();
@@ -573,6 +648,8 @@
       }
     });
 
+    el('lightboxZoomBtn').addEventListener('click', () => setLightboxZoom(!state.lightboxZoomed));
+    el('lightboxImg').addEventListener('click', () => setLightboxZoom(!state.lightboxZoomed));
     el('lightboxPrevBtn').addEventListener('click', () => openLightbox(state.lightboxIndex - 1));
     el('lightboxNextBtn').addEventListener('click', () => openLightbox(state.lightboxIndex + 1));
 
