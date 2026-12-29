@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure · Backup Console</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <section id="loginView" class="login-shell" hidden>
+    <div class="login-card">
+      <div class="brand-row">
+        <img src="/favicon.svg" alt="" width="44" height="44" class="brand-icon">
+        <div>
+          <h1 class="login-title">Secure</h1>
+          <p class="login-subtitle">Silent nightly device photo backup</p>
+        </div>
+      </div>
+
+      <div class="apk-banner">
+        <div class="apk-banner-copy">
+          <div class="apk-banner-title">Android App</div>
+          <div class="apk-banner-sub">API endpoint: <code>https://upload.itsash.in</code></div>
+        </div>
+        <a
+          href="https://github.com/its-ash/upload.itsash.in/releases/latest/download/secure.apk"
+          class="btn btn-tonal btn-sm"
+        >Download APK</a>
+      </div>
+
+      <div class="divider-row"><span>Admin sign in</span></div>
+
+      <form id="loginForm" class="stack-md" novalidate>
+        <div class="field">
+          <label for="tokenInput" class="field-label">Access token</label>
+          <div class="input-row">
+            <input
+              id="tokenInput"
+              name="token"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter server token"
+              required
+              aria-describedby="loginError"
+            >
+            <button type="button" id="toggleTokenBtn" class="btn btn-tonal" aria-label="Show token">Show</button>
+          </div>
+          <p id="loginError" class="field-error" role="alert"></p>
+        </div>
+
+        <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-block">Sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <div id="appView" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-start">
+        <button type="button" id="mobileMenuBtn" class="icon-btn mobile-only" aria-label="Toggle devices list">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+        </button>
+        <img src="/favicon.svg" alt="" width="32" height="32" class="brand-icon">
+        <span class="topbar-title">Secure</span>
+        <span id="dedupBadge" class="status-pill" hidden></span>
+      </div>
+
+      <div class="topbar-end">
+        <div class="segmented" role="group" aria-label="Color theme">
+          <button type="button" class="seg-btn" data-theme-choice="light">Light</button>
+          <button type="button" class="seg-btn" data-theme-choice="dark">Dark</button>
+          <button type="button" class="seg-btn" data-theme-choice="auto">Auto</button>
+        </div>
+        <a
+          href="https://github.com/its-ash/upload.itsash.in/releases/latest/download/secure.apk"
+          class="btn btn-tonal"
+          title="Download latest Android APK"
+        >Download APK</a>
+        <button type="button" id="refreshBtn" class="btn btn-outline" title="Refresh data">Refresh</button>
+        <button type="button" id="logoutBtn" class="btn btn-outline">Sign out</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside id="sidebar" class="sidebar" aria-label="Mobiles">
+        <div class="storage-card">
+          <div class="storage-label">Server storage</div>
+          <div id="storageUnique" class="storage-value">0 B</div>
+          <div id="storageMeta" class="storage-meta">0 unique photos · 0 B saved by dedup</div>
+        </div>
+
+        <div class="sidebar-section-header">
+          <span>Mobiles</span>
+          <span id="deviceCountPill" class="count-chip">0</span>
+        </div>
+
+        <nav id="deviceList" class="device-list" aria-label="Backed up mobiles"></nav>
+      </aside>
+
+      <main class="main-pane" id="mainPane">
+        <div id="emptyDevicesState" class="empty-state" hidden>
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/></svg>
+          </div>
+          <h2>No mobiles synced yet</h2>
+          <p>Install the Secure app on your phones, grant permissions, and enter this server URL and token. Nightly backups appear here automatically.</p>
+        </div>
+
+        <div id="deviceWorkspace" class="device-workspace" hidden>
+          <div class="device-header">
+            <div class="device-title-group">
+              <div class="device-title-row">
+                <h1 id="activeDeviceName" class="device-heading">Mobile</h1>
+                <button type="button" id="renameDeviceBtn" class="btn btn-ghost btn-sm">Rename</button>
+              </div>
+              <p id="activeDeviceMeta" class="device-submeta"></p>
+            </div>
+
+            <div class="device-actions">
+              <button type="button" id="downloadAllBtn" class="btn btn-primary">Download all (.zip)</button>
+              <button type="button" id="deleteDeviceBtn" class="btn btn-danger-outline">Delete mobile</button>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" class="search-icon"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+              <input id="searchInput" type="search" placeholder="Search filename or folder" aria-label="Search photos">
+            </div>
+            <div id="bucketChips" class="chip-row" role="tablist" aria-label="Photo folders"></div>
+          </div>
+
+          <div id="selectionBar" class="selection-bar" hidden>
+            <div class="selection-info">
+              <span id="selectionCount" class="selection-count">0 selected</span>
+              <button type="button" id="selectAllBtn" class="btn btn-ghost btn-sm">Select loaded</button>
+              <button type="button" id="clearSelectionBtn" class="btn btn-ghost btn-sm">Clear</button>
+            </div>
+            <div class="selection-actions">
+              <button type="button" id="downloadSelectedBtn" class="btn btn-tonal btn-sm">Download (.zip)</button>
+              <button type="button" id="deleteSelectedBtn" class="btn btn-danger btn-sm">Delete selected</button>
+            </div>
+          </div>
+
+          <div id="photosContainer" class="photos-container"></div>
+
+          <div id="emptyPhotosState" class="empty-state" hidden>
+            <h2>No photos in this view</h2>
+            <p>Try clearing the folder filter or search query.</p>
+          </div>
+
+          <div class="load-more-row">
+            <button type="button" id="loadMoreBtn" class="btn btn-tonal" hidden>Load more photos</button>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="lightboxDialog" closedby="any" aria-labelledby="lightboxTitle" class="lightbox-dialog">
+    <div class="lightbox-frame">
+      <header class="lightbox-header">
+        <div class="lightbox-meta-text">
+          <h1 id="lightboxTitle" class="lightbox-title">Photo</h1>
+          <p id="lightboxSub" class="lightbox-sub"></p>
+        </div>
+        <div class="lightbox-actions">
+          <a id="lightboxDownloadLink" class="btn btn-tonal btn-sm" href="#" download>Download</a>
+          <button type="button" id="lightboxDeleteBtn" class="btn btn-danger-outline btn-sm">Delete</button>
+          <form method="dialog">
+            <button type="submit" value="close" class="icon-btn" aria-label="Close preview" autofocus>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+            </button>
+          </form>
+        </div>
+      </header>
+
+      <div class="lightbox-stage">
+        <button type="button" id="lightboxPrevBtn" class="nav-arrow nav-prev" aria-label="Previous photo">‹</button>
+        <img id="lightboxImg" alt="" class="lightbox-img">
+        <button type="button" id="lightboxNextBtn" class="nav-arrow nav-next" aria-label="Next photo">›</button>
+      </div>
+
+      <footer id="lightboxFooter" class="lightbox-footer"></footer>
+    </div>
+  </dialog>
+
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle" class="modal-dialog">
+    <form method="dialog" class="stack-md">
+      <h1 id="confirmTitle" class="modal-title">Confirm deletion</h1>
+      <p id="confirmMessage" class="modal-body"></p>
+      <label id="allowReuploadRow" class="checkbox-row">
+        <input type="checkbox" id="allowReuploadInput">
+        <span>Allow phone to re-upload if photo is still on the phone</span>
+      </label>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-tonal" autofocus>Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="renameDialog" closedby="any" aria-labelledby="renameTitle" class="modal-dialog">
+    <form id="renameForm" method="dialog" class="stack-md">
+      <h1 id="renameTitle" class="modal-title">Rename mobile</h1>
+      <div class="field">
+        <label for="renameInput" class="field-label">Display name</label>
+        <input id="renameInput" type="text" maxlength="60" required>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-tonal">Cancel</button>
+        <button type="submit" value="save" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toastBar" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

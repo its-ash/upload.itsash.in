@@ -1,0 +1,21 @@
+[Unit]
+Description=Secure Multi-Device Photo Backup Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ash
+WorkingDirectory=/opt/secure-server
+ExecStart=/opt/secure-server/secure-server
+Restart=always
+RestartSec=3
+Environment=SECURE_BIND=0.0.0.0:9680
+Environment=SECURE_DATA_DIR=/var/lib/secure-server/data
+EnvironmentFile=/etc/secure-server/secure.conf
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/secure-server
+
+[Install]
+WantedBy=multi-user.target

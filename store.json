@@ -1,0 +1,12 @@
+{
+  "id": "secure",
+  "name": "Secure",
+  "repo": "its-ash/upload.itsash.in",
+  "package": "com.itsash.secure",
+  "tagline": "Silent nightly device photo backup to your dedicated Rust server.",
+  "description": "Secure runs silently every night with zero notifications and backs up all images on your phones to your self-hosted Rust server. Uses SHA-256 content mapping so identical photos are never uploaded twice across devices, and includes an embedded Google Material 3 web admin console to browse mobiles, filter folders, download originals or .zip archives, and delete photos.",
+  "category": "Security",
+  "icon": "assets/icon/logo-1024.png",
+  "homepage": "https://upload.itsash.in/",
+  "listed": false
+}
