@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:theme/theme.dart';
 
+import '../core/media_scan_controller.dart';
 import '../core/secure_platform.dart';
 import '../core/secure_store.dart';
+import '../ui/media_scan/media_scan_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,8 +23,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _savingServer = false;
   String? _serverError;
   bool _seededFields = false;
+  MediaScanController? _scanController;
 
   SecureStore get store => widget.store;
+
+  MediaScanController _scanControllerFor() {
+    final c = _scanController;
+    if (c != null) return c;
+    final created = MediaScanController(platform: store.platform);
+    _scanController = created;
+    return created;
+  }
+
+  void _openMediaScan() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaScanScreen(controller: _scanControllerFor()),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -122,7 +141,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           scrollable: true,
           maxWidth: 540,
           body: s.isReady
-              ? _ActiveServiceView(snapshot: s, store: store)
+              ? _ActiveServiceView(
+                  snapshot: s,
+                  store: store,
+                  onOpenMediaScan: _openMediaScan,
+                )
               : _PermissionSetupView(
                   snapshot: s,
                   store: store,
@@ -262,10 +285,12 @@ class _ActiveServiceView extends StatelessWidget {
   const _ActiveServiceView({
     required this.snapshot,
     required this.store,
+    required this.onOpenMediaScan,
   });
 
   final SecureStateSnapshot snapshot;
   final SecureStore store;
+  final VoidCallback onOpenMediaScan;
 
   String _formatHour(int hour) {
     final h = hour % 24;
@@ -332,6 +357,31 @@ class _ActiveServiceView extends StatelessWidget {
                 icon: Icons.cloud_upload_outlined,
                 onPressed: snapshot.syncing ? null : store.syncNow,
               ),
+            ],
+          ),
+        ),
+        UiCard(
+          onTap: onOpenMediaScan,
+          child: UiRow(
+            children: [
+              const UiIconBox(Icons.manage_search_rounded, size: 44),
+              const SizedBox(width: UiSpace.md),
+              Expanded(
+                child: UiColumn(
+                  gap: UiSpace.xxs,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Hidden media scan', style: context.text.titleMedium),
+                    Text(
+                      'Find hidden, deleted and disguised photos & videos',
+                      style: context.text.bodySmall?.copyWith(
+                        color: context.colors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: context.colors.textMuted),
             ],
           ),
         ),

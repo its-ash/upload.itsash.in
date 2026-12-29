@@ -11,6 +11,7 @@ import androidx.core.app.ActivityCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -56,6 +57,34 @@ class MainActivity : FlutterActivity() {
                         BackupScheduler.armNightly(this)
                         BackupEngine.triggerAsync(this)
                         result.success(null)
+                    }
+
+                    "getMediaScanAccess" -> result.success(MediaScanEngine.hasAllFilesAccess(this))
+
+                    "requestMediaScanAccess" -> {
+                        openAllFilesAccessSettings()
+                        result.success(null)
+                    }
+
+                    "startMediaScan" -> {
+                        bgExecutor.execute {
+                            val json = runCatching {
+                                MediaScanEngine.toJson(MediaScanEngine.scanBlocking(applicationContext))
+                            }.getOrElse {
+                                JSONObject().put("error", it.localizedMessage ?: it.javaClass.simpleName)
+                            }
+                            runOnUiThread { result.success(json.toString()) }
+                        }
+                    }
+
+                    "recoverMedia" -> {
+                        val paths = call.argument<ArrayList<String>>("paths") ?: ArrayList()
+                        bgExecutor.execute {
+                            val restored = runCatching {
+                                MediaScanEngine.recoverBlocking(applicationContext, paths)
+                            }.getOrElse { -1 }
+                            runOnUiThread { result.success(restored) }
+                        }
                     }
 
                     else -> result.notImplemented()
@@ -148,6 +177,20 @@ class MainActivity : FlutterActivity() {
             }
         }
         cb?.success(granted)
+    }
+
+    private fun openAllFilesAccessSettings() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val intent = android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName"),
+                )
+                startActivity(intent)
+            } else {
+                openAppDetailsSettings()
+            }
+        }.onFailure { openAppDetailsSettings() }
     }
 
     private fun openBatteryOptimizationPrompt() {

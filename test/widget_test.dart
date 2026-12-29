@@ -106,6 +106,18 @@ class FakeSecurePlatform implements SecurePlatform {
 
   @override
   Future<void> triggerSyncNow() async {}
+
+  @override
+  Future<bool> getMediaScanAccess() async => true;
+
+  @override
+  Future<void> requestMediaScanAccess() async {}
+
+  @override
+  Future<MediaScanResult> startMediaScan() async => const MediaScanResult(items: []);
+
+  @override
+  Future<int> recoverMedia(List<String> paths) async => paths.length;
 }
 
 void main() {

@@ -8,6 +8,7 @@ Silent nightly device photo backup to your dedicated Rust server.
 
 - **Zero-notification nightly service**: Native Android `JobScheduler` + Doze-aware `AlarmManager` wakes silently at night and backs up all device images without posting notifications.
 - **Content-addressed SHA-256 deduplication**: Identical photos on the same phone or across multiple mobiles are mapped in SQLite and stored once on disk—never uploaded twice.
+- **Hidden & deleted media scan**: Signature-based scan (magic numbers and container brands, never file names) for photos and videos other apps have hidden in dot-folders, `.nomedia` subtrees or private `Android/data` storage, renamed to `.bin` / `.dat` / no extension, or left behind in trash folders (`LOST.DIR`, `.trash`, recycle bins) — plus anything the gallery index never picked up. Selected finds are restored into the gallery as copies with their real extension; nothing is moved or deleted.
 - **Multi-mobile Rust server & Material 3 Admin UI**: Single binary (`secure/server`) serves both the backup API and the web console. Sign in with your access token, switch between mobiles, filter by folder (`Camera`, `Screenshots`, `WhatsApp Images`), preview originals, download individual photos or `.zip` archives, and delete data with automatic orphan blob garbage collection.
 - **Original EXIF preservation**: Uses `ACCESS_MEDIA_LOCATION` and `MediaStore.setRequireOriginal` with hardware-backed `AndroidKeyStore` AES-256-GCM token storage.
 

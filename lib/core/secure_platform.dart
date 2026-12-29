@@ -1,4 +1,94 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
+
+/// One photo/video that a media scan found hidden, trashed, app-hidden,
+/// unindexed or stored under a wrong extension.
+class DiscoveredMedia {
+  const DiscoveredMedia({
+    required this.path,
+    required this.kind,
+    required this.signatureExt,
+    required this.sizeBytes,
+    required this.dateModifiedMs,
+    required this.reason,
+    this.sourceApp,
+    required this.folder,
+    required this.inMediaStore,
+  });
+
+  factory DiscoveredMedia.fromMap(Map<Object?, Object?> map) {
+    final sourceApp = (map['sourceApp'] as String?)?.trim();
+    return DiscoveredMedia(
+      path: (map['path'] as String?) ?? '',
+      kind: (map['kind'] as String?) == 'video' ? 'video' : 'image',
+      signatureExt: (map['signatureExt'] as String?) ?? '',
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? 0,
+      dateModifiedMs: (map['dateModifiedMs'] as num?)?.toInt() ?? 0,
+      reason: switch (map['reason'] as String?) {
+        'trashed' => MediaReason.trashed,
+        'app_hidden' => MediaReason.appHidden,
+        'renamed' => MediaReason.renamed,
+        'unindexed' => MediaReason.unindexed,
+        _ => MediaReason.hidden,
+      },
+      sourceApp: (sourceApp == null || sourceApp.isEmpty) ? null : sourceApp,
+      folder: (map['folder'] as String?) ?? '',
+      inMediaStore: map['inMediaStore'] == true,
+    );
+  }
+
+  final String path;
+
+  /// `'image'` or `'video'`, decided from the bytes, never from the name.
+  final String kind;
+
+  /// Real extension from signature matching: `jpg`, `png`, `mp4`, ...
+  final String signatureExt;
+  final int sizeBytes;
+  final int dateModifiedMs;
+  final MediaReason reason;
+  final String? sourceApp;
+  final String folder;
+  final bool inMediaStore;
+
+  String get name {
+    final slash = path.lastIndexOf('/');
+    return slash < 0 ? path : path.substring(slash + 1);
+  }
+}
+
+/// Why the scan flagged a file.
+enum MediaReason {
+  /// Dot-folder, `.nomedia` subtree, or a dot-prefixed file: the gallery has
+  /// never been shown it (vault-style hides).
+  hidden,
+
+  /// A trash folder (`LOST.DIR`, `.Trash`, recycle bins) or a MediaStore
+  /// `pending`/`trashed` name: deleted, but still on disk.
+  trashed,
+
+  /// Inside another app's private `Android/data` / `Android/obb` tree.
+  appHidden,
+
+  /// The bytes are a photo/video, but the extension says something else, is
+  /// wrong, or is missing (`.bin`, `.dat`, `.cache`, extension-less).
+  renamed,
+
+  /// Looks normal, but the MediaStore index does not know the file.
+  unindexed,
+}
+
+/// Result of one media scan pass.
+class MediaScanResult {
+  const MediaScanResult({required this.items, this.error});
+
+  final List<DiscoveredMedia> items;
+  final String? error;
+
+  Iterable<DiscoveredMedia> byReason(MediaReason reason) =>
+      items.where((m) => m.reason == reason);
+}
 
 class SecureStateSnapshot {
   const SecureStateSnapshot({
@@ -73,6 +163,23 @@ abstract class SecurePlatform {
   });
   Future<void> updateSchedule({required int nightHour, required bool wifiOnly});
   Future<void> triggerSyncNow();
+
+  // ── Hidden / deleted media scan ──
+
+  /// True when the app may read every shared-storage file (All files access
+  /// on Android 11+, legacy READ_EXTERNAL_STORAGE before that).
+  Future<bool> getMediaScanAccess();
+
+  /// Opens the system page that grants All files access.
+  Future<void> requestMediaScanAccess();
+
+  /// Walks shared storage and reports hidden, trashed, app-hidden,
+  /// renamed-extension and unindexed photos and videos.
+  Future<MediaScanResult> startMediaScan();
+
+  /// Copies the given scan results back into the gallery. Returns how many
+  /// files were recovered (`-1` on engine error).
+  Future<int> recoverMedia(List<String> paths);
 }
 
 class MethodChannelSecurePlatform implements SecurePlatform {
@@ -122,5 +229,57 @@ class MethodChannelSecurePlatform implements SecurePlatform {
   @override
   Future<void> triggerSyncNow() async {
     await _channel.invokeMethod<void>('triggerSyncNow');
+  }
+
+  @override
+  Future<bool> getMediaScanAccess() async {
+    return await _channel.invokeMethod<bool>('getMediaScanAccess') ?? false;
+  }
+
+  @override
+  Future<void> requestMediaScanAccess() async {
+    await _channel.invokeMethod<void>('requestMediaScanAccess');
+  }
+
+  @override
+  Future<MediaScanResult> startMediaScan() async {
+    final raw = await _channel.invokeMethod<String>('startMediaScan');
+    if (raw == null || raw.isEmpty) return const MediaScanResult(items: []);
+    return MediaScanResultParser.parse(raw);
+  }
+
+  @override
+  Future<int> recoverMedia(List<String> paths) async {
+    return await _channel.invokeMethod<int>('recoverMedia', {
+      'paths': paths,
+    }) ?? 0;
+  }
+}
+
+/// Decodes the Kotlin engine's JSON scan output without pulling a JSON
+/// dependency into the app: the payload is small and flat.
+class MediaScanResultParser {
+  const MediaScanResultParser._();
+
+  static MediaScanResult parse(String raw) {
+    try {
+      final decoded = const JsonDecoder().convert(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return const MediaScanResult(items: []);
+      }
+      final error = decoded['error'] as String?;
+      final list = decoded['items'];
+      if (error != null && (list == null)) {
+        return MediaScanResult(items: const [], error: error);
+      }
+      final items = <DiscoveredMedia>[
+        if (list is List)
+          for (final entry in list)
+            if (entry is Map) DiscoveredMedia.fromMap(Map<Object?, Object?>.from(entry)),
+      ];
+      return MediaScanResult(items: items, error: error);
+    } on FormatException {
+      return const MediaScanResult(items: [], error: 'Scan result could not be read.');
+    }
   }
 }
