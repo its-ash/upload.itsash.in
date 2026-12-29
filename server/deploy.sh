@@ -13,10 +13,6 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK"' EXIT
 
-# Serialize with any already-running pull/build (e.g. GitHub Actions or pm2).
-flock 9 || true
-exec 9>/tmp/secure-deploy.lockfd
-
 export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 . "$HOME/.cargo/env" 2>/dev/null || true
 
