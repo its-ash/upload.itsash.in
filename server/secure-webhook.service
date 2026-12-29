@@ -8,10 +8,11 @@ ExecStart=/usr/bin/python3 /home/upload.itsash.in/server/webhook-secure.py
 Restart=always
 RestartSec=5
 User=root
+# The receiver spawns deploy.sh (git reset + cargo build + pm2 restart), so
+# it needs normal write access to /home/upload.itsash.in/server and
+# /root/.pm2. The webhook secret is protected by its file mode (600) in
+# /etc/secure-webhook, which only the receiver reads at start.
 NoNewPrivileges=true
-ProtectSystem=full
-ReadOnlyPaths=/home/upload.itsash.in/server /etc/secure-webhook
-ReadWritePaths=/var/log
 
 [Install]
 WantedBy=multi-user.target
